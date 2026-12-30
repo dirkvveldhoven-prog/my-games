@@ -1,0 +1,568 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Sudoku</title>
+    <style>
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+        }
+        body {
+            background-color: #1e1e1e;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            min-height: 100vh;
+            font-family: system-ui, -apple-system, sans-serif;
+            color: #f0f0f0;
+            padding: 16px;
+        }
+        canvas {
+    background-color: #f5f5f5;
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5);
+    border-radius: 6px;
+    max-width: 95vw;
+    max-height: 82vh;
+    width: auto;
+    height: auto;
+    cursor: pointer;
+    touch-action: manipulation;
+}
+        .controls {
+            margin-top: 14px;
+            display: flex;
+            gap: 10px;
+            align-items: center;
+        }
+        button {
+            padding: 8px 18px;
+            font-size: 15px;
+            border: none;
+            border-radius: 5px;
+            background-color: #3a7bd5;
+            color: white;
+            cursor: pointer;
+            font-weight: 600;
+            transition: background-color 0.15s;
+        }
+        button:hover {
+            background-color: #2f65b3;
+        }
+    </style>
+</head>
+<body>
+
+    <canvas id="sudokuCanvas"></canvas>
+    <div class="controls">
+        <button id="newGameBtn">Nieuwe puzzel</button>
+    </div>
+
+    <script>
+        // ============================================================
+        // 1. SudokuBoard (vertaald van SudokuBoard.h / .cpp)
+        // ============================================================
+        class SudokuBoard {
+            constructor() {
+                this.m_grid = Array.from({ length: 9 }, () => Array(9).fill(0));
+                this.m_fixed = Array.from({ length: 9 }, () => Array(9).fill(false));
+            }
+
+            clear() {
+                for (let r = 0; r < 9; ++r) {
+                    this.m_grid[r].fill(0);
+                    this.m_fixed[r].fill(false);
+                }
+            }
+
+            clone() {
+                const copy = new SudokuBoard();
+                for (let r = 0; r < 9; ++r) {
+                    copy.m_grid[r] = [...this.m_grid[r]];
+                    copy.m_fixed[r] = [...this.m_fixed[r]];
+                }
+                return copy;
+            }
+
+            get(row, col) {
+                return this.m_grid[row][col];
+            }
+
+            set(row, col, value) {
+                this.m_grid[row][col] = value;
+            }
+
+            isValid(row, col, value) {
+                return !this.isInRow(row, value) &&
+                       !this.isInCol(col, value) &&
+                       !this.isInBox(row, col, value);
+            }
+
+            isInRow(row, value) {
+                for (let col = 0; col < 9; ++col) {
+                    if (this.m_grid[row][col] === value) return true;
+                }
+                return false;
+            }
+
+            isInCol(col, value) {
+                for (let row = 0; row < 9; ++row) {
+                    if (this.m_grid[row][col] === value) return true;
+                }
+                return false;
+            }
+
+            isInBox(row, col, value) {
+                const startRow = Math.floor(row / 3) * 3;
+                const startCol = Math.floor(col / 3) * 3;
+                for (let r = 0; r < 3; ++r) {
+                    for (let c = 0; c < 3; ++c) {
+                        if (this.m_grid[startRow + r][startCol + c] === value) {
+                            return true;
+                        }
+                    }
+                }
+                return false;
+            }
+
+            lockCurrentCells() {
+                for (let row = 0; row < 9; ++row) {
+                    for (let col = 0; col < 9; ++col) {
+                        this.m_fixed[row][col] = (this.m_grid[row][col] !== 0);
+                    }
+                }
+            }
+
+            isFixed(row, col) {
+                return this.m_fixed[row][col];
+            }
+
+            isSolved() {
+                const temp = this.clone();
+                for (let row = 0; row < 9; ++row) {
+                    for (let col = 0; col < 9; ++col) {
+                        const val = this.m_grid[row][col];
+                        if (val === 0) return false;
+
+                        temp.set(row, col, 0);
+                        const valid = temp.isValid(row, col, val);
+                        temp.set(row, col, val);
+
+                        if (!valid) return false;
+                    }
+                }
+                return true;
+            }
+        }
+
+        // ============================================================
+        // 2. SudokuGenerator (vertaald van SudokuGenerator.h / .cpp)
+        // ============================================================
+        class SudokuGenerator {
+            // Fisher-Yates shuffle (equivalent van std::shuffle)
+            shuffle(array) {
+                for (let i = array.length - 1; i > 0; --i) {
+                    const j = Math.floor(Math.random() * (i + 1));
+                    [array[i], array[j]] = [array[j], array[i]];
+                }
+                return array;
+            }
+
+            fillBoard(board) {
+                for (let row = 0; row < 9; ++row) {
+                    for (let col = 0; col < 9; ++col) {
+                        if (board.get(row, col) === 0) {
+                            const numbers = this.shuffle([1, 2, 3, 4, 5, 6, 7, 8, 9]);
+                            for (const num of numbers) {
+                                if (board.isValid(row, col, num)) {
+                                    board.set(row, col, num);
+                                    if (this.fillBoard(board)) {
+                                        return true;
+                                    }
+                                    board.set(row, col, 0);
+                                }
+                            }
+                            return false;
+                        }
+                    }
+                }
+                return true;
+            }
+
+            countSolutions(board, state) {
+                if (state.count >= 2) return;
+
+                for (let row = 0; row < 9; ++row) {
+                    for (let col = 0; col < 9; ++col) {
+                        if (board.get(row, col) === 0) {
+                            for (let num = 1; num <= 9; ++num) {
+                                if (board.isValid(row, col, num)) {
+                                    board.set(row, col, num);
+                                    this.countSolutions(board, state);
+                                    board.set(row, col, 0);
+                                    if (state.count >= 2) return;
+                                }
+                            }
+                            return;
+                        }
+                    }
+                }
+                state.count++;
+            }
+
+            createPuzzle(board, targetClues = 30) {
+                board.clear();
+                this.fillBoard(board);
+
+                const positions = [];
+                for (let r = 0; r < 9; ++r) {
+                    for (let c = 0; c < 9; ++c) {
+                        positions.push({ row: r, col: c });
+                    }
+                }
+                this.shuffle(positions);
+
+                let cluesLeft = 81;
+                for (const pos of positions) {
+                    if (cluesLeft <= targetClues) break;
+
+                    const backup = board.get(pos.row, pos.col);
+                    board.set(pos.row, pos.col, 0);
+
+                    const testBoard = board.clone();
+                    const state = { count: 0 };
+                    this.countSolutions(testBoard, state);
+
+                    if (state.count !== 1) {
+                        board.set(pos.row, pos.col, backup);
+                    } else {
+                        cluesLeft--;
+                    }
+                }
+                board.lockCurrentCells();
+            }
+        }
+
+        // ============================================================
+        // 3. SudokuRenderer (vertaald van SudokuRenderer.h / .cpp)
+        // ============================================================
+        class SudokuRenderer {
+            constructor(canvas, cellSize) {
+                this.canvas = canvas;
+                this.ctx = canvas.getContext("2d");
+                this.m_cellSize = cellSize;
+                this.m_startX = cellSize / 2;
+                this.m_startY = cellSize / 2;
+                this.m_selectedRow = -1;
+                this.m_selectedCol = -1;
+
+                // Afmetingen exact zoals in main.cpp
+                this.canvas.width = cellSize * 10;
+                this.canvas.height = cellSize * 11 + Math.floor(cellSize / 2);
+
+                // Assets
+                this.assets = {
+                    bg: null,
+                    grid: null,
+                    selected: null,
+                    buttons: null,
+                    numbers: Array(10).fill(null)
+                };
+            }
+
+            loadImage(src) {
+                return new Promise((resolve) => {
+                    const img = new Image();
+                    img.onload = () => resolve(img);
+                    img.onerror = () => resolve(null); // Fallback als PNG niet bestaat
+                    img.src = src;
+                });
+            }
+
+            async loadAssets() {
+                const tasks = [
+                    this.loadImage("assets/bg.png").then(img => this.assets.bg = img),
+                    this.loadImage("assets/grid.png").then(img => this.assets.grid = img),
+                    this.loadImage("assets/selected.png").then(img => this.assets.selected = img),
+                    this.loadImage("assets/buttons.png").then(img => this.assets.buttons = img)
+                ];
+
+                for (let num = 1; num <= 9; ++num) {
+                    tasks.push(
+                        this.loadImage(`assets/${num}.png`).then(img => this.assets.numbers[num] = img)
+                    );
+                }
+
+                await Promise.all(tasks);
+            }
+
+            handlePointerDown(clientX, clientY, board) {
+                const rect = this.canvas.getBoundingClientRect();
+                const scaleX = this.canvas.width / rect.width;
+                const scaleY = this.canvas.height / rect.height;
+                const mouseX = (clientX - rect.left) * scaleX;
+                const mouseY = (clientY - rect.top) * scaleY;
+
+                const boardSize = this.m_cellSize * 9;
+
+                if (
+                    mouseX >= this.m_startX && mouseX < this.m_startX + boardSize &&
+                    mouseY >= this.m_startY && mouseY < this.m_startY + boardSize
+                ) {
+                    const clickedCol = Math.floor((mouseX - this.m_startX) / this.m_cellSize);
+                    const clickedRow = Math.floor((mouseY - this.m_startY) / this.m_cellSize);
+
+                    if (clickedRow === this.m_selectedRow && clickedCol === this.m_selectedCol) {
+                        if (!board.isFixed(this.m_selectedRow, this.m_selectedCol)) {
+                            board.set(this.m_selectedRow, this.m_selectedCol, 0);
+                        }
+                    } else {
+                        this.m_selectedCol = clickedCol;
+                        this.m_selectedRow = clickedRow;
+                    }
+                } else if (
+                    mouseX >= this.m_startX && mouseX < this.m_startX + boardSize &&
+                    mouseY >= this.m_startY + boardSize + this.m_cellSize / 2 &&
+                    mouseY < this.m_startY + boardSize + this.m_cellSize + this.m_cellSize / 2
+                ) {
+                    if (
+                        this.m_selectedRow !== -1 &&
+                        this.m_selectedCol !== -1 &&
+                        !board.isFixed(this.m_selectedRow, this.m_selectedCol)
+                    ) {
+                        const num = Math.floor((mouseX - this.m_startX) / this.m_cellSize) + 1;
+                        board.set(this.m_selectedRow, this.m_selectedCol, num);
+                    }
+                } else {
+                    this.m_selectedRow = -1;
+                    this.m_selectedCol = -1;
+                }
+            }
+
+            handleKeyDown(key, board) {
+                if (this.m_selectedRow === -1 || this.m_selectedCol === -1) return;
+                if (board.isFixed(this.m_selectedRow, this.m_selectedCol)) return;
+
+                if (key >= "1" && key <= "9") {
+                    board.set(this.m_selectedRow, this.m_selectedCol, parseInt(key, 10));
+                } else if (key === "Backspace" || key === "Delete" || key === "0") {
+                    board.set(this.m_selectedRow, this.m_selectedCol, 0);
+                }
+            }
+
+            draw(board) {
+                this.ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
+                this.drawBackground();
+                this.drawSelection();
+                this.drawNumbers(board);
+                this.drawGrid();
+                this.drawButtons(board);
+
+                if (this.isBoardFull(board)) {
+                    this.drawStatusMessage(board);
+                }
+            }
+
+            drawBackground() {
+                if (this.assets.bg) {
+                    this.ctx.drawImage(this.assets.bg, 0, 0, this.canvas.width, this.canvas.height);
+                } else {
+                    this.ctx.fillStyle = "#f5f5f5";
+                    this.ctx.fillRect(0, 0, this.canvas.width, this.canvas.height);
+                }
+            }
+
+            drawSelection() {
+                if (this.m_selectedRow === -1 || this.m_selectedCol === -1) return;
+
+                const x = this.m_startX + this.m_selectedCol * this.m_cellSize;
+                const y = this.m_startY + this.m_selectedRow * this.m_cellSize;
+
+                if (this.assets.selected) {
+                    this.ctx.drawImage(this.assets.selected, x, y, this.m_cellSize, this.m_cellSize);
+                } else {
+                    this.ctx.fillStyle = "rgba(66, 165, 245, 0.35)";
+                    this.ctx.fillRect(x, y, this.m_cellSize, this.m_cellSize);
+                }
+            }
+
+            drawNumbers(board) {
+                let selectedVal = 0;
+                if (this.m_selectedRow !== -1 && this.m_selectedCol !== -1) {
+                    selectedVal = board.get(this.m_selectedRow, this.m_selectedCol);
+                }
+
+                for (let row = 0; row < 9; ++row) {
+                    for (let col = 0; col < 9; ++col) {
+                        const val = board.get(row, col);
+                        if (val === 0) continue;
+
+                        let frameIndex = 0; // Door speler ingevoerd
+                        if (row === this.m_selectedRow && col === this.m_selectedCol) {
+                            frameIndex = 2; // Geselecteerd
+                        } else if (selectedVal !== 0 && val === selectedVal) {
+                            frameIndex = 3; // Zelfde cijfer als geselecteerd vakje
+                        } else if (board.isFixed(row, col)) {
+                            frameIndex = 1; // Door computer ingevoerd
+                        }
+
+                        const destX = this.m_startX + col * this.m_cellSize;
+                        const destY = this.m_startY + row * this.m_cellSize;
+                        const tex = this.assets.numbers[val];
+
+                        if (tex) {
+                            const frameWidth = tex.width / 4;
+                            const frameHeight = tex.height;
+                            this.ctx.drawImage(
+                                tex,
+                                frameIndex * frameWidth, 0, frameWidth, frameHeight,
+                                destX, destY, this.m_cellSize, this.m_cellSize
+                            );
+                        } else {
+                            // Fallback als PNG's niet geladen zijn
+                            if (frameIndex === 3) {
+                                this.ctx.fillStyle = "rgba(255, 235, 59, 0.35)";
+                                this.ctx.fillRect(destX, destY, this.m_cellSize, this.m_cellSize);
+                            }
+                            this.ctx.font = `${frameIndex === 1 ? "bold " : ""}40px sans-serif`;
+                            this.ctx.textAlign = "center";
+                            this.ctx.textBaseline = "middle";
+                            this.ctx.fillStyle = frameIndex === 1 ? "#222" : (frameIndex === 2 ? "#d32f2f" : "#1565c0");
+                            this.ctx.fillText(
+                                String(val),
+                                destX + this.m_cellSize / 2,
+                                destY + this.m_cellSize / 2 + 2
+                            );
+                        }
+                    }
+                }
+            }
+
+            drawGrid() {
+                const boardSize = this.m_cellSize * 9;
+                if (this.assets.grid) {
+                    this.ctx.drawImage(this.assets.grid, this.m_startX, this.m_startY, boardSize, boardSize);
+                } else {
+                    for (let i = 0; i <= 9; ++i) {
+                        this.ctx.beginPath();
+                        this.ctx.lineWidth = (i % 3 === 0) ? 3 : 1;
+                        this.ctx.strokeStyle = "#333";
+                        const pos = this.m_startX + i * this.m_cellSize;
+                        this.ctx.moveTo(pos, this.m_startY);
+                        this.ctx.lineTo(pos, this.m_startY + boardSize);
+                        this.ctx.stroke();
+
+                        this.ctx.beginPath();
+                        const posY = this.m_startY + i * this.m_cellSize;
+                        this.ctx.moveTo(this.m_startX, posY);
+                        this.ctx.lineTo(this.m_startX + boardSize, posY);
+                        this.ctx.stroke();
+                    }
+                }
+            }
+
+            drawButtons(board) {
+                const boardSize = this.m_cellSize * 9;
+                const yPos = this.m_startY + boardSize + this.m_cellSize / 2;
+
+                if (this.assets.buttons) {
+                    this.ctx.drawImage(this.assets.buttons, this.m_startX, yPos, boardSize, this.m_cellSize);
+                } else {
+                    for (let num = 1; num <= 9; ++num) {
+                        const xPos = this.m_startX + (num - 1) * this.m_cellSize;
+                        this.ctx.fillStyle = "#e0e0e0";
+                        this.ctx.fillRect(xPos + 3, yPos + 3, this.m_cellSize - 6, this.m_cellSize - 6);
+                        this.ctx.strokeStyle = "#999";
+                        this.ctx.lineWidth = 1;
+                        this.ctx.strokeRect(xPos + 3, yPos + 3, this.m_cellSize - 6, this.m_cellSize - 6);
+                        this.ctx.font = "bold 32px sans-serif";
+                        this.ctx.fillStyle = "#222";
+                        this.ctx.textAlign = "center";
+                        this.ctx.textBaseline = "middle";
+                        this.ctx.fillText(String(num), xPos + this.m_cellSize / 2, yPos + this.m_cellSize / 2 + 1);
+                    }
+                }
+
+                // Grijze overlay als een cijfer 9 keer is geplaatst
+                for (let num = 1; num <= 9; ++num) {
+                    let amount = 0;
+                    for (let row = 0; row < 9; ++row) {
+                        for (let col = 0; col < 9; ++col) {
+                            if (board.get(row, col) === num) amount++;
+                        }
+                    }
+                    if (amount === 9) {
+                        const xPos = this.m_startX + (num - 1) * this.m_cellSize;
+                        this.ctx.fillStyle = "rgba(128, 128, 128, 0.5)";
+                        this.ctx.fillRect(xPos, yPos, this.m_cellSize, this.m_cellSize);
+                    }
+                }
+            }
+
+            drawStatusMessage(board) {
+                const solved = board.isSolved();
+                const message = solved ? "Goed opgelost!" : "Er zit nog een fout in...";
+                const color = solved ? "#006400" : "#d32f2f";
+                const boardSize = this.m_cellSize * 9;
+
+                this.ctx.font = "bold 28px sans-serif";
+                this.ctx.fillStyle = color;
+                this.ctx.textAlign = "center";
+                this.ctx.textBaseline = "top";
+                this.ctx.fillText(
+                    message,
+                    this.m_startX + boardSize / 2,
+                    this.m_startY + boardSize + 8
+                );
+            }
+
+            isBoardFull(board) {
+                for (let row = 0; row < 9; ++row) {
+                    for (let col = 0; col < 9; ++col) {
+                        if (board.get(row, col) === 0) return false;
+                    }
+                }
+                return true;
+            }
+        }
+
+        // ============================================================
+        // 4. Start (equivalent van main.cpp)
+        // ============================================================
+        async function main() {
+            const canvas = document.getElementById("sudokuCanvas");
+            const gameUnit = 75;
+
+            const board = new SudokuBoard();
+            const generator = new SudokuGenerator();
+            generator.createPuzzle(board, 30);
+
+            const renderer = new SudokuRenderer(canvas, gameUnit);
+            await renderer.loadAssets();
+            renderer.draw(board);
+
+            canvas.addEventListener("pointerdown", (e) => {
+                renderer.handlePointerDown(e.clientX, e.clientY, board);
+                renderer.draw(board);
+            });
+
+            window.addEventListener("keydown", (e) => {
+                renderer.handleKeyDown(e.key, board);
+                renderer.draw(board);
+            });
+
+            document.getElementById("newGameBtn").addEventListener("click", () => {
+                generator.createPuzzle(board, 30);
+                renderer.m_selectedRow = -1;
+                renderer.m_selectedCol = -1;
+                renderer.draw(board);
+            });
+        }
+
+        main();
+    </script>
+</body>
+</html>
