@@ -1,5 +1,6 @@
 <!DOCTYPE html>
 <html lang="nl">
+
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -10,6 +11,7 @@
             margin: 0;
             padding: 0;
         }
+
         body {
             background-color: #1e1e1e;
             display: flex;
@@ -21,23 +23,29 @@
             color: #f0f0f0;
             padding: 16px;
         }
+
         canvas {
-    background-color: #f5f5f5;
-    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5);
-    border-radius: 6px;
-    max-width: 95vw;
-    max-height: 82vh;
-    width: auto;
-    height: auto;
-    cursor: pointer;
-    touch-action: manipulation;
-}
+            background-color: #f5f5f5;
+            box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5);
+            border-radius: 6px;
+            max-width: 95vw;
+            max-height: 82vh;
+            width: auto;
+            height: auto;
+            cursor: pointer;
+            touch-action: none;
+            user-select: none;
+            -webkit-user-select: none;
+            -webkit-tap-highlight-color: transparent;
+        }
+
         .controls {
             margin-top: 14px;
             display: flex;
             gap: 10px;
             align-items: center;
         }
+
         button {
             padding: 8px 18px;
             font-size: 15px;
@@ -49,11 +57,13 @@
             font-weight: 600;
             transition: background-color 0.15s;
         }
+
         button:hover {
             background-color: #2f65b3;
         }
     </style>
 </head>
+
 <body>
 
     <canvas id="sudokuCanvas"></canvas>
@@ -67,8 +77,8 @@
         // ============================================================
         class SudokuBoard {
             constructor() {
-                this.m_grid = Array.from({ length: 9 }, () => Array(9).fill(0));
-                this.m_fixed = Array.from({ length: 9 }, () => Array(9).fill(false));
+                this.m_grid = Array.from({length: 9}, () => Array(9).fill(0));
+                this.m_fixed = Array.from({length: 9}, () => Array(9).fill(false));
             }
 
             clear() {
@@ -97,8 +107,8 @@
 
             isValid(row, col, value) {
                 return !this.isInRow(row, value) &&
-                       !this.isInCol(col, value) &&
-                       !this.isInBox(row, col, value);
+                    !this.isInCol(col, value) &&
+                    !this.isInBox(row, col, value);
             }
 
             isInRow(row, value) {
@@ -220,7 +230,7 @@
                 const positions = [];
                 for (let r = 0; r < 9; ++r) {
                     for (let c = 0; c < 9; ++c) {
-                        positions.push({ row: r, col: c });
+                        positions.push({row: r, col: c});
                     }
                 }
                 this.shuffle(positions);
@@ -233,7 +243,7 @@
                     board.set(pos.row, pos.col, 0);
 
                     const testBoard = board.clone();
-                    const state = { count: 0 };
+                    const state = {count: 0};
                     this.countSolutions(testBoard, state);
 
                     if (state.count !== 1) {
@@ -545,9 +555,10 @@
             renderer.draw(board);
 
             canvas.addEventListener("pointerdown", (e) => {
+                e.preventDefault();
                 renderer.handlePointerDown(e.clientX, e.clientY, board);
                 renderer.draw(board);
-            });
+            }, {passive: false});
 
             window.addEventListener("keydown", (e) => {
                 renderer.handleKeyDown(e.key, board);
@@ -565,4 +576,5 @@
         main();
     </script>
 </body>
+
 </html>
