@@ -72,28 +72,42 @@
     </div>
 
     <script>
+        // Equivalent van enum class HintType in SudokuBoard.h
+        const HintType = Object.freeze({
+            SCH: "SCH", // Single Candidate Hint
+            HSB: "HSB", // Hidden Single Box
+            HSC: "HSC", // Hidden Single Col
+            HSR: "HSR"  // Hidden Single Row
+        });
+
         // ============================================================
         // 1. SudokuBoard (vertaald van SudokuBoard.h / .cpp)
         // ============================================================
         class SudokuBoard {
             constructor() {
-                this.m_grid = Array.from({length: 9}, () => Array(9).fill(0));
-                this.m_fixed = Array.from({length: 9}, () => Array(9).fill(false));
+                this.m_grid = Array.from({ length: 9 }, () => Array(9).fill(0));
+                this.m_solution = Array.from({ length: 9 }, () => Array(9).fill(0));
+                this.m_fixed = Array.from({ length: 9 }, () => Array(9).fill(false));
+                this.m_history = [];
             }
 
             clear() {
                 for (let r = 0; r < 9; ++r) {
                     this.m_grid[r].fill(0);
+                    this.m_solution[r].fill(0);
                     this.m_fixed[r].fill(false);
                 }
+                this.m_history = [];
             }
 
             clone() {
                 const copy = new SudokuBoard();
                 for (let r = 0; r < 9; ++r) {
                     copy.m_grid[r] = [...this.m_grid[r]];
+                    copy.m_solution[r] = [...this.m_solution[r]];
                     copy.m_fixed[r] = [...this.m_fixed[r]];
                 }
+                copy.m_history = this.m_history.map(m => ({ ...m }));
                 return copy;
             }
 
@@ -103,6 +117,28 @@
 
             set(row, col, value) {
                 this.m_grid[row][col] = value;
+            }
+
+            setPlayerMove(row, col, value) {
+                const oldValue = this.m_grid[row][col];
+                if (oldValue === value) return;
+
+                this.m_history.push({ row, col, oldValue });
+                this.m_grid[row][col] = value;
+            }
+
+            undo() {
+                if (this.m_history.length === 0) return false;
+
+                const lastMove = this.m_history.pop();
+                this.m_grid[lastMove.row][lastMove.col] = lastMove.oldValue;
+                return true;
+            }
+
+            saveSolution() {
+                for (let r = 0; r < 9; ++r) {
+                    this.m_solution[r] = [...this.m_grid[r]];
+                }
             }
 
             isValid(row, col, value) {
@@ -166,13 +202,151 @@
                 }
                 return true;
             }
+
+            getErrorCells() {
+                const errors = [];
+                for (let row = 0; row < 9; ++row) {
+                    for (let col = 0; col < 9; ++col) {
+                        const val = this.m_grid[row][col];
+                        if (val !== 0 && val !== this.m_solution[row][col]) {
+                            errors.push({ row, col });
+                        }
+                    }
+                }
+                return errors;
+            }
+
+            getSingleCandidateHints() {
+                const hints = [];
+                for (let row = 0; row < 9; ++row) {
+                    for (let col = 0; col < 9; ++col) {
+                        if (this.m_grid[row][col] !== 0) continue;
+
+                        let validCount = 0;
+                        let lastValidNumber = 0;
+
+                        for (let num = 1; num <= 9; ++num) {
+                            if (this.isValid(row, col, num)) {
+                                validCount++;
+                                lastValidNumber = num;
+                            }
+                        }
+
+                        if (validCount === 1) {
+                            hints.push({ row, col, value: lastValidNumber, type: HintType.SCH });
+                        }
+                    }
+                }
+                return hints;
+            }
+
+            getHiddenSingleBoxHints() {
+                const hints = [];
+                for (let num = 1; num <= 9; ++num) {
+                    for (let boxRow = 0; boxRow < 9; boxRow += 3) {
+                        for (let boxCol = 0; boxCol < 9; boxCol += 3) {
+                            if (this.isInBox(boxRow, boxCol, num)) continue;
+
+                            let validSpotCount = 0;
+                            let foundRow = -1;
+                            let foundCol = -1;
+
+                            for (let r = 0; r < 3; ++r) {
+                                for (let c = 0; c < 3; ++c) {
+                                    const row = boxRow + r;
+                                    const col = boxCol + c;
+                                    if (this.m_grid[row][col] === 0 && this.isValid(row, col, num)) {
+                                        validSpotCount++;
+                                        foundRow = row;
+                                        foundCol = col;
+                                    }
+                                }
+                            }
+
+                            if (validSpotCount === 1) {
+                                hints.push({ row: foundRow, col: foundCol, value: num, type: HintType.HSB });
+                            }
+                        }
+                    }
+                }
+                return hints;
+            }
+
+            getHiddenSingleRowHints() {
+                const hints = [];
+                for (let num = 1; num <= 9; ++num) {
+                    for (let row = 0; row < 9; ++row) {
+                        if (this.isInRow(row, num)) continue;
+
+                        let validSpotCount = 0;
+                        let foundCol = -1;
+
+                        for (let col = 0; col < 9; ++col) {
+                            if (this.m_grid[row][col] === 0 && this.isValid(row, col, num)) {
+                                validSpotCount++;
+                                foundCol = col;
+                            }
+                        }
+
+                        if (validSpotCount === 1) {
+                            hints.push({ row, col: foundCol, value: num, type: HintType.HSR });
+                        }
+                    }
+                }
+                return hints;
+            }
+
+            getHiddenSingleColHints() {
+                const hints = [];
+                for (let num = 1; num <= 9; ++num) {
+                    for (let col = 0; col < 9; ++col) {
+                        if (this.isInCol(col, num)) continue;
+
+                        let validSpotCount = 0;
+                        let foundRow = -1;
+
+                        for (let row = 0; row < 9; ++row) {
+                            if (this.m_grid[row][col] === 0 && this.isValid(row, col, num)) {
+                                validSpotCount++;
+                                foundRow = row;
+                            }
+                        }
+
+                        if (validSpotCount === 1) {
+                            hints.push({ row: foundRow, col, value: num, type: HintType.HSC });
+                        }
+                    }
+                }
+                return hints;
+            }
+
+            getAllHints() {
+                const allHints = [];
+
+                const addUnique = (newHints) => {
+                    for (const h of newHints) {
+                        const alreadyExists = allHints.some(
+                            existing => existing.row === h.row && existing.col === h.col
+                        );
+                        if (!alreadyExists) {
+                            allHints.push(h);
+                        }
+                    }
+                };
+
+                addUnique(this.getSingleCandidateHints());
+                addUnique(this.getHiddenSingleBoxHints());
+                addUnique(this.getHiddenSingleRowHints());
+                addUnique(this.getHiddenSingleColHints());
+
+                return allHints;
+            }
         }
 
         // ============================================================
         // 2. SudokuGenerator (vertaald van SudokuGenerator.h / .cpp)
         // ============================================================
         class SudokuGenerator {
-            // Fisher-Yates shuffle (equivalent van std::shuffle)
             shuffle(array) {
                 for (let i = array.length - 1; i > 0; --i) {
                     const j = Math.floor(Math.random() * (i + 1));
@@ -226,11 +400,12 @@
             createPuzzle(board, targetClues = 30) {
                 board.clear();
                 this.fillBoard(board);
+                board.saveSolution();
 
                 const positions = [];
                 for (let r = 0; r < 9; ++r) {
                     for (let c = 0; c < 9; ++c) {
-                        positions.push({row: r, col: c});
+                        positions.push({ row: r, col: c });
                     }
                 }
                 this.shuffle(positions);
@@ -243,7 +418,7 @@
                     board.set(pos.row, pos.col, 0);
 
                     const testBoard = board.clone();
-                    const state = {count: 0};
+                    const state = { count: 0 };
                     this.countSolutions(testBoard, state);
 
                     if (state.count !== 1) {
@@ -268,17 +443,20 @@
                 this.m_startY = cellSize / 2;
                 this.m_selectedRow = -1;
                 this.m_selectedCol = -1;
+                this.m_errorCells = [];
+                this.m_hintCells = [];
 
                 // Afmetingen exact zoals in main.cpp
                 this.canvas.width = cellSize * 10;
-                this.canvas.height = cellSize * 11 + Math.floor(cellSize / 2);
+                this.canvas.height = cellSize * 13;
 
-                // Assets
                 this.assets = {
                     bg: null,
                     grid: null,
                     selected: null,
                     buttons: null,
+                    back: null,
+                    hint: null,
                     numbers: Array(10).fill(null)
                 };
             }
@@ -287,7 +465,7 @@
                 return new Promise((resolve) => {
                     const img = new Image();
                     img.onload = () => resolve(img);
-                    img.onerror = () => resolve(null); // Fallback als PNG niet bestaat
+                    img.onerror = () => resolve(null);
                     img.src = src;
                 });
             }
@@ -297,7 +475,9 @@
                     this.loadImage("assets/bg.png").then(img => this.assets.bg = img),
                     this.loadImage("assets/grid.png").then(img => this.assets.grid = img),
                     this.loadImage("assets/selected.png").then(img => this.assets.selected = img),
-                    this.loadImage("assets/buttons.png").then(img => this.assets.buttons = img)
+                    this.loadImage("assets/buttons.png").then(img => this.assets.buttons = img),
+                    this.loadImage("assets/back.png").then(img => this.assets.back = img),
+                    this.loadImage("assets/hint.png").then(img => this.assets.hint = img)
                 ];
 
                 for (let num = 1; num <= 9; ++num) {
@@ -309,6 +489,47 @@
                 await Promise.all(tasks);
             }
 
+            pointInRect(px, py, rect) {
+                return px >= rect.x && px < rect.x + rect.w &&
+                    py >= rect.y && py < rect.y + rect.h;
+            }
+
+            triggerHint(board) {
+                this.m_errorCells = [];
+                this.m_hintCells = [];
+
+                this.m_errorCells = board.getErrorCells();
+
+                if (this.m_errorCells.length === 0) {
+                    const allHints = board.getAllHints();
+                    if (allHints.length > 0) {
+                        const randomIndex = Math.floor(Math.random() * allHints.length);
+                        const randomHint = allHints[randomIndex];
+                        this.m_hintCells.push(randomHint);
+
+                        if (randomHint.type === HintType.SCH) {
+                            this.m_selectedRow = randomHint.row;
+                            this.m_selectedCol = randomHint.col;
+                        } else {
+                            this.m_selectedRow = -1;
+                            this.m_selectedCol = -1;
+                        }
+                    }
+                }
+            }
+
+            triggerBack(board) {
+                if (board.undo()) {
+                    this.m_hintCells = [];
+                    this.m_errorCells = [];
+                }
+            }
+
+            clearMarkers() {
+                this.m_hintCells = [];
+                this.m_errorCells = [];
+            }
+
             handlePointerDown(clientX, clientY, board) {
                 const rect = this.canvas.getBoundingClientRect();
                 const scaleX = this.canvas.width / rect.width;
@@ -318,6 +539,21 @@
 
                 const boardSize = this.m_cellSize * 9;
 
+                const backRect = {
+                    x: this.m_startX + this.m_cellSize,
+                    y: this.m_startY + this.m_cellSize * 11,
+                    w: this.m_cellSize * 3,
+                    h: this.m_cellSize
+                };
+
+                const hintRect = {
+                    x: this.m_startX + this.m_cellSize * 5,
+                    y: this.m_startY + this.m_cellSize * 11,
+                    w: this.m_cellSize * 3,
+                    h: this.m_cellSize
+                };
+
+                // 1. Klik op het bord
                 if (
                     mouseX >= this.m_startX && mouseX < this.m_startX + boardSize &&
                     mouseY >= this.m_startY && mouseY < this.m_startY + boardSize
@@ -327,13 +563,17 @@
 
                     if (clickedRow === this.m_selectedRow && clickedCol === this.m_selectedCol) {
                         if (!board.isFixed(this.m_selectedRow, this.m_selectedCol)) {
-                            board.set(this.m_selectedRow, this.m_selectedCol, 0);
+                            board.setPlayerMove(this.m_selectedRow, this.m_selectedCol, 0);
+                            this.clearMarkers();
                         }
                     } else {
                         this.m_selectedCol = clickedCol;
                         this.m_selectedRow = clickedRow;
+                        this.clearMarkers();
                     }
-                } else if (
+                }
+                // 2. Klik op de cijferknoppenbalk (1 t/m 9)
+                else if (
                     mouseX >= this.m_startX && mouseX < this.m_startX + boardSize &&
                     mouseY >= this.m_startY + boardSize + this.m_cellSize / 2 &&
                     mouseY < this.m_startY + boardSize + this.m_cellSize + this.m_cellSize / 2
@@ -344,23 +584,55 @@
                         !board.isFixed(this.m_selectedRow, this.m_selectedCol)
                     ) {
                         const num = Math.floor((mouseX - this.m_startX) / this.m_cellSize) + 1;
-                        board.set(this.m_selectedRow, this.m_selectedCol, num);
+                        board.setPlayerMove(this.m_selectedRow, this.m_selectedCol, num);
+                        this.clearMarkers();
                     }
-                } else {
+                }
+                // 3. Klik op de BACK-knop
+                else if (this.pointInRect(mouseX, mouseY, backRect)) {
+                    this.triggerBack(board);
+                }
+                // 4. Klik op de HINT-knop
+                else if (this.pointInRect(mouseX, mouseY, hintRect)) {
+                    this.triggerHint(board);
+                }
+                // 5. Klik ergens anders
+                else {
                     this.m_selectedRow = -1;
                     this.m_selectedCol = -1;
+                    this.clearMarkers();
                 }
             }
 
             handleKeyDown(key, board) {
+                const lowerKey = key.toLowerCase();
+                if (lowerKey === "h") {
+                    this.triggerHint(board);
+                    return;
+                }
+                if (lowerKey === "b") {
+                    this.triggerBack(board);
+                    return;
+                }
+
                 if (this.m_selectedRow === -1 || this.m_selectedCol === -1) return;
                 if (board.isFixed(this.m_selectedRow, this.m_selectedCol)) return;
 
                 if (key >= "1" && key <= "9") {
-                    board.set(this.m_selectedRow, this.m_selectedCol, parseInt(key, 10));
+                    board.setPlayerMove(this.m_selectedRow, this.m_selectedCol, parseInt(key, 10));
+                    this.clearMarkers();
                 } else if (key === "Backspace" || key === "Delete" || key === "0") {
-                    board.set(this.m_selectedRow, this.m_selectedCol, 0);
+                    board.setPlayerMove(this.m_selectedRow, this.m_selectedCol, 0);
+                    this.clearMarkers();
                 }
+            }
+
+            // Hulpfunctie: tekent een rand binnen de rechthoek, zoals Raylib's DrawRectangleLinesEx
+            drawRectLinesEx(x, y, w, h, lineWidth, color) {
+                const half = lineWidth / 2;
+                this.ctx.strokeStyle = color;
+                this.ctx.lineWidth = lineWidth;
+                this.ctx.strokeRect(x + half, y + half, w - lineWidth, h - lineWidth);
             }
 
             draw(board) {
@@ -368,11 +640,168 @@
                 this.drawBackground();
                 this.drawSelection();
                 this.drawNumbers(board);
+                this.drawHints(board);
                 this.drawGrid();
                 this.drawButtons(board);
+                this.drawBackButton();
+                this.drawHintButton();
 
                 if (this.isBoardFull(board)) {
                     this.drawStatusMessage(board);
+                }
+            }
+
+            drawHints(board) {
+                // Fouten tekenen (rode rand)
+                for (const err of this.m_errorCells) {
+                    const x = this.m_startX + err.col * this.m_cellSize;
+                    const y = this.m_startY + err.row * this.m_cellSize;
+                    this.drawRectLinesEx(x, y, this.m_cellSize, this.m_cellSize, 7, "#e62937");
+                }
+
+                const highlightBlauw = "rgb(0, 0, 70)";
+                const whiteFade = "rgba(255, 255, 255, 0.60)";
+
+                for (const hint of this.m_hintCells) {
+                    if (hint.type === HintType.HSR) {
+                        // 1. Transparante witte vlakken over lege vakjes in deze rij
+                        for (let c = 0; c < 9; ++c) {
+                            if (board.get(hint.row, c) === 0) {
+                                this.ctx.fillStyle = whiteFade;
+                                this.ctx.fillRect(
+                                    this.m_startX + c * this.m_cellSize,
+                                    this.m_startY + hint.row * this.m_cellSize,
+                                    this.m_cellSize,
+                                    this.m_cellSize
+                                );
+                            }
+                        }
+
+                        // 2. Markeer elk vakje met hint.value op het bord
+                        for (let r = 0; r < 9; ++r) {
+                            for (let c = 0; c < 9; ++c) {
+                                if (board.get(r, c) === hint.value) {
+                                    this.drawRectLinesEx(
+                                        this.m_startX + c * this.m_cellSize,
+                                        this.m_startY + r * this.m_cellSize,
+                                        this.m_cellSize,
+                                        this.m_cellSize,
+                                        7,
+                                        highlightBlauw
+                                    );
+                                }
+                            }
+                        }
+
+                        // 3. Markeer de hele rij
+                        this.drawRectLinesEx(
+                            this.m_startX,
+                            this.m_startY + hint.row * this.m_cellSize,
+                            this.m_cellSize * 9,
+                            this.m_cellSize,
+                            7,
+                            highlightBlauw
+                        );
+                    } else if (hint.type === HintType.HSC) {
+                        // 1. Transparante witte vlakken over lege vakjes in deze kolom
+                        for (let r = 0; r < 9; ++r) {
+                            if (board.get(r, hint.col) === 0) {
+                                this.ctx.fillStyle = whiteFade;
+                                this.ctx.fillRect(
+                                    this.m_startX + hint.col * this.m_cellSize,
+                                    this.m_startY + r * this.m_cellSize,
+                                    this.m_cellSize,
+                                    this.m_cellSize
+                                );
+                            }
+                        }
+
+                        // 2. Markeer elk vakje met hint.value op het bord
+                        for (let r = 0; r < 9; ++r) {
+                            for (let c = 0; c < 9; ++c) {
+                                if (board.get(r, c) === hint.value) {
+                                    this.drawRectLinesEx(
+                                        this.m_startX + c * this.m_cellSize,
+                                        this.m_startY + r * this.m_cellSize,
+                                        this.m_cellSize,
+                                        this.m_cellSize,
+                                        7,
+                                        highlightBlauw
+                                    );
+                                }
+                            }
+                        }
+
+                        // 3. Markeer de hele kolom
+                        this.drawRectLinesEx(
+                            this.m_startX + hint.col * this.m_cellSize,
+                            this.m_startY,
+                            this.m_cellSize,
+                            this.m_cellSize * 9,
+                            7,
+                            highlightBlauw
+                        );
+                    } else if (hint.type === HintType.HSB) {
+                        const hintBoxRow = Math.floor(hint.row / 3);
+                        const hintBoxCol = Math.floor(hint.col / 3);
+                        const boxStartRow = hintBoxRow * 3;
+                        const boxStartCol = hintBoxCol * 3;
+
+                        // 1. Transparante witte vlakken over lege vakjes in deze box
+                        for (let r = boxStartRow; r < boxStartRow + 3; ++r) {
+                            for (let c = boxStartCol; c < boxStartCol + 3; ++c) {
+                                if (board.get(r, c) === 0) {
+                                    this.ctx.fillStyle = whiteFade;
+                                    this.ctx.fillRect(
+                                        this.m_startX + c * this.m_cellSize,
+                                        this.m_startY + r * this.m_cellSize,
+                                        this.m_cellSize,
+                                        this.m_cellSize
+                                    );
+                                }
+                            }
+                        }
+
+                        // 2. Markeer elk vakje met hint.value in horizontaal/verticaal uitgelijnde boxen
+                        for (let r = 0; r < 9; ++r) {
+                            for (let c = 0; c < 9; ++c) {
+                                if (board.get(r, c) !== hint.value) continue;
+
+                                const cellBoxRow = Math.floor(r / 3);
+                                const cellBoxCol = Math.floor(c / 3);
+
+                                if (cellBoxRow === hintBoxRow || cellBoxCol === hintBoxCol) {
+                                    this.drawRectLinesEx(
+                                        this.m_startX + c * this.m_cellSize,
+                                        this.m_startY + r * this.m_cellSize,
+                                        this.m_cellSize,
+                                        this.m_cellSize,
+                                        7,
+                                        highlightBlauw
+                                    );
+                                }
+                            }
+                        }
+
+                        // 3. Markeer de hele 3x3-box
+                        this.drawRectLinesEx(
+                            this.m_startX + boxStartCol * this.m_cellSize,
+                            this.m_startY + boxStartRow * this.m_cellSize,
+                            this.m_cellSize * 3,
+                            this.m_cellSize * 3,
+                            7,
+                            highlightBlauw
+                        );
+                    } else if (hint.type === HintType.SCH) {
+                        this.drawRectLinesEx(
+                            this.m_startX + hint.col * this.m_cellSize,
+                            this.m_startY + hint.row * this.m_cellSize,
+                            this.m_cellSize,
+                            this.m_cellSize,
+                            7,
+                            highlightBlauw
+                        );
+                    }
                 }
             }
 
@@ -399,6 +828,46 @@
                 }
             }
 
+            drawBackButton() {
+                const x = this.m_startX + this.m_cellSize;
+                const y = this.m_startY + this.m_cellSize * 11;
+                const w = this.m_cellSize * 3;
+                const h = this.m_cellSize;
+
+                if (this.assets.back) {
+                    this.ctx.drawImage(this.assets.back, x, y, w, h);
+                } else {
+                    this.ctx.fillStyle = "#e0e0e0";
+                    this.ctx.fillRect(x, y, w, h);
+                    this.drawRectLinesEx(x, y, w, h, 2, "#666");
+                    this.ctx.font = "bold 26px sans-serif";
+                    this.ctx.fillStyle = "#222";
+                    this.ctx.textAlign = "center";
+                    this.ctx.textBaseline = "middle";
+                    this.ctx.fillText("BACK", x + w / 2, y + h / 2 + 1);
+                }
+            }
+
+            drawHintButton() {
+                const x = this.m_startX + this.m_cellSize * 5;
+                const y = this.m_startY + this.m_cellSize * 11;
+                const w = this.m_cellSize * 3;
+                const h = this.m_cellSize;
+
+                if (this.assets.hint) {
+                    this.ctx.drawImage(this.assets.hint, x, y, w, h);
+                } else {
+                    this.ctx.fillStyle = "#e0e0e0";
+                    this.ctx.fillRect(x, y, w, h);
+                    this.drawRectLinesEx(x, y, w, h, 2, "#666");
+                    this.ctx.font = "bold 26px sans-serif";
+                    this.ctx.fillStyle = "#222";
+                    this.ctx.textAlign = "center";
+                    this.ctx.textBaseline = "middle";
+                    this.ctx.fillText("HINT", x + w / 2, y + h / 2 + 1);
+                }
+            }
+
             drawNumbers(board) {
                 let selectedVal = 0;
                 if (this.m_selectedRow !== -1 && this.m_selectedCol !== -1) {
@@ -410,13 +879,13 @@
                         const val = board.get(row, col);
                         if (val === 0) continue;
 
-                        let frameIndex = 0; // Door speler ingevoerd
+                        let frameIndex = 0;
                         if (row === this.m_selectedRow && col === this.m_selectedCol) {
-                            frameIndex = 2; // Geselecteerd
+                            frameIndex = 2;
                         } else if (selectedVal !== 0 && val === selectedVal) {
-                            frameIndex = 3; // Zelfde cijfer als geselecteerd vakje
+                            frameIndex = 3;
                         } else if (board.isFixed(row, col)) {
-                            frameIndex = 1; // Door computer ingevoerd
+                            frameIndex = 1;
                         }
 
                         const destX = this.m_startX + col * this.m_cellSize;
@@ -432,7 +901,6 @@
                                 destX, destY, this.m_cellSize, this.m_cellSize
                             );
                         } else {
-                            // Fallback als PNG's niet geladen zijn
                             if (frameIndex === 3) {
                                 this.ctx.fillStyle = "rgba(255, 235, 59, 0.35)";
                                 this.ctx.fillRect(destX, destY, this.m_cellSize, this.m_cellSize);
@@ -496,7 +964,6 @@
                     }
                 }
 
-                // Grijze overlay als een cijfer 9 keer is geplaatst
                 for (let num = 1; num <= 9; ++num) {
                     let amount = 0;
                     for (let row = 0; row < 9; ++row) {
@@ -525,7 +992,7 @@
                 this.ctx.fillText(
                     message,
                     this.m_startX + boardSize / 2,
-                    this.m_startY + boardSize + 8
+                    this.m_startY + boardSize + 25
                 );
             }
 
@@ -558,7 +1025,7 @@
                 e.preventDefault();
                 renderer.handlePointerDown(e.clientX, e.clientY, board);
                 renderer.draw(board);
-            }, {passive: false});
+            }, { passive: false });
 
             window.addEventListener("keydown", (e) => {
                 renderer.handleKeyDown(e.key, board);
@@ -569,6 +1036,7 @@
                 generator.createPuzzle(board, 30);
                 renderer.m_selectedRow = -1;
                 renderer.m_selectedCol = -1;
+                renderer.clearMarkers();
                 renderer.draw(board);
             });
         }
